@@ -3590,6 +3590,43 @@ async def test_tool_approval_ignores_output_denied_parts():
     assert results == {'tool_B': ToolApprovalResponded(id='deny-B', approved=False)}
 
 
+@pytest.mark.parametrize(
+    'part',
+    [
+        {
+            'type': 'tool-delete_file',
+            'toolCallId': 'tool_A',
+            'state': 'approval-responded',
+            'input': {'path': 'first.txt'},
+            'approval': {'id': 'approval-A'},
+        },
+        {
+            'type': 'dynamic-tool',
+            'toolName': 'delete_file',
+            'toolCallId': 'tool_A',
+            'state': 'approval-responded',
+            'input': {'path': 'first.txt'},
+            'approval': {'id': 'approval-A'},
+        },
+    ],
+)
+async def test_approval_responded_requires_approved(part: dict[str, Any]):
+    """Reject an incomplete response instead of silently treating it as pending."""
+    with pytest.raises(ValidationError):
+        SubmitMessage.model_validate(
+            {
+                'id': 'request-1',
+                'messages': [
+                    {
+                        'id': 'assistant-1',
+                        'role': 'assistant',
+                        'parts': [part],
+                    }
+                ],
+            }
+        )
+
+
 async def test_run_stream_with_deferred_tool_results_no_model_response():
     """Test that run_stream errors when deferred_tool_results is passed without a ModelResponse in history."""
     agent = Agent(model=TestModel())

@@ -203,7 +203,7 @@ class ToolApprovalRequestedPart(BaseUIPart):
     input: Any | None = None
     provider_executed: bool | None = None
     call_provider_metadata: ProviderMetadata | None = None
-    approval: ToolApproval | None = None
+    approval: ToolApprovalRequested | None = None
 
 
 class ToolApprovalRespondedPart(BaseUIPart):
@@ -216,7 +216,7 @@ class ToolApprovalRespondedPart(BaseUIPart):
     input: Any | None = None
     provider_executed: bool | None = None
     call_provider_metadata: ProviderMetadata | None = None
-    approval: ToolApproval | None = None
+    approval: ToolApprovalResponded
 
 
 class ToolOutputDeniedPart(BaseUIPart):
@@ -315,7 +315,7 @@ class DynamicToolApprovalRequestedPart(BaseUIPart):
     input: Any
     provider_executed: bool | None = None
     call_provider_metadata: ProviderMetadata | None = None
-    approval: ToolApproval | None = None
+    approval: ToolApprovalRequested | None = None
 
 
 class DynamicToolApprovalRespondedPart(BaseUIPart):
@@ -329,7 +329,7 @@ class DynamicToolApprovalRespondedPart(BaseUIPart):
     input: Any
     provider_executed: bool | None = None
     call_provider_metadata: ProviderMetadata | None = None
-    approval: ToolApproval | None = None
+    approval: ToolApprovalResponded
 
 
 class DynamicToolOutputDeniedPart(BaseUIPart):
