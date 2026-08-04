@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import itertools
 import json
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -19,6 +19,7 @@ from pydantic_core import PydanticSerializationError, to_json
 from pydantic_graph._utils import get_traceparent
 
 from ._cost import best_effort_price
+from ._utils import is_str_dict
 
 if TYPE_CHECKING:
     from genai_prices.types import PriceCalculation
@@ -135,17 +136,42 @@ def get_agent_run_baggage_attributes() -> dict[str, Any]:
     return attrs
 
 
-def serialize_any(value: Any) -> str:
+def _remove_binary_content(value: Any) -> Any:
+    """Remove inline binary payloads from a JSON-compatible value.
+
+    `BinaryContent` serializes to a mapping with `kind='binary'`, a media type, and
+    a base64-encoded `data` field. Keep the identifying metadata so traces remain
+    useful, while omitting the payload itself. The same shape is used by the
+    message protocol to recognize serialized multimodal content.
+    """
+    if is_str_dict(value):
+        result = {key: _remove_binary_content(item) for key, item in value.items()}
+        if result.get('kind') == 'binary' and 'media_type' in result:
+            result.pop('data', None)
+        return result
+    if isinstance(value, list):
+        return [_remove_binary_content(item) for item in cast(list[Any], value)]
+    return value
+
+
+def serialize_any(value: Any, *, include_binary_content: bool = True) -> Any:
     try:
         try:
-            return ANY_ADAPTER.dump_python(value, mode='json')
+            result = ANY_ADAPTER.dump_python(value, mode='json')
         except UnicodeDecodeError:
-            return _BASE64_ANY_ADAPTER.dump_python(value, mode='json')
+            result = _BASE64_ANY_ADAPTER.dump_python(value, mode='json')
+        return result if include_binary_content else _remove_binary_content(result)
     except Exception:
         try:
             return str(value)
         except Exception as e:
             return f'Unable to serialize: {e}'
+
+
+def serialize_mapping(value: Mapping[str, Any], *, include_binary_content: bool = True) -> dict[str, Any]:
+    """Serialize mapping values independently, then remove any aggregate binary shape."""
+    result = {key: serialize_any(item, include_binary_content=include_binary_content) for key, item in value.items()}
+    return result if include_binary_content else cast(dict[str, Any], _remove_binary_content(result))
 
 
 def safe_to_json(value: object) -> bytes:

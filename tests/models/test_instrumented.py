@@ -2055,6 +2055,46 @@ def test_messages_to_otel_messages_file_part_v4_no_binary(document_content: Bina
     )
 
 
+def test_messages_to_otel_messages_tool_return_no_binary():
+    """Tool-return messages keep file metadata but omit inline binary payloads."""
+    image = BinaryContent(
+        data=b'\x89PNG\r\n\x1a\nsecret-image',
+        media_type='image/png',
+        vendor_metadata={'detail': 'low'},
+    )
+    messages: list[ModelMessage] = [
+        ModelRequest(
+            parts=[ToolReturnPart('render', {'image': image}, tool_call_id='tool-call-1')],
+            timestamp=IsDatetime(),
+        )
+    ]
+
+    settings = InstrumentationSettings(include_binary_content=False)
+
+    assert settings.messages_to_otel_messages(messages) == snapshot(
+        [
+            {
+                'role': 'user',
+                'parts': [
+                    {
+                        'type': 'tool_call_response',
+                        'id': 'tool-call-1',
+                        'name': 'render',
+                        'result': {
+                            'image': {
+                                'media_type': 'image/png',
+                                'vendor_metadata': {'detail': 'low'},
+                                'kind': 'binary',
+                                'identifier': image.identifier,
+                            }
+                        },
+                    }
+                ],
+            }
+        ]
+    )
+
+
 def test_messages_to_otel_messages_binary_content_v4_unknown_modality():
     """Test version 4 with unknown media type (no modality field added)."""
     unknown_data = BinaryContent(data=b'unknown data', media_type='x-custom/data')

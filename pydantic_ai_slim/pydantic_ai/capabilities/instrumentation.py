@@ -189,7 +189,12 @@ class Instrumentation(AbstractCapability[Any]):
                         (
                             result.output
                             if isinstance(result.output, str)
-                            else safe_to_json(serialize_any(result.output)).decode()
+                            else safe_to_json(
+                                serialize_any(
+                                    result.output,
+                                    include_binary_content=settings.include_binary_content,
+                                )
+                            ).decode()
                         ),
                     )
 
@@ -448,7 +453,11 @@ class Instrumentation(AbstractCapability[Any]):
             span_name=self._instrumentation_names.get_tool_span_name(call.tool_name),
             attributes=self._tool_span_attributes(call),
             action=lambda: handler(args),
-            serialize_result=lambda value: tool_return_ta.dump_json(value).decode(),
+            serialize_result=lambda value: (
+                tool_return_ta.dump_json(value).decode()
+                if self.settings.include_binary_content
+                else safe_to_json(serialize_any(value, include_binary_content=False)).decode()
+            ),
             handle_tool_control_flow=True,
         )
 
@@ -492,7 +501,11 @@ class Instrumentation(AbstractCapability[Any]):
         if tool_call is not None and tool_call.tool_call_id:
             attributes['gen_ai.tool.call.id'] = tool_call.tool_call_id
         if include_content:
-            attributes[names.tool_arguments_attr] = safe_to_json(output).decode()
+            attributes[names.tool_arguments_attr] = (
+                safe_to_json(output).decode()
+                if self.settings.include_binary_content
+                else safe_to_json(serialize_any(output, include_binary_content=False)).decode()
+            )
 
         attributes['logfire.json_schema'] = to_json(
             {
@@ -516,5 +529,7 @@ class Instrumentation(AbstractCapability[Any]):
             span_name=names.get_output_tool_span_name(span_target),
             attributes=attributes,
             action=lambda: handler(output),
-            serialize_result=lambda value: safe_to_json(serialize_any(value)).decode(),
+            serialize_result=lambda value: safe_to_json(
+                serialize_any(value, include_binary_content=self.settings.include_binary_content)
+            ).decode(),
         )

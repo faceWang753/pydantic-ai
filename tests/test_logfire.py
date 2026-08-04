@@ -1,5 +1,6 @@
 from __future__ import annotations as _annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -11,12 +12,14 @@ from typing_extensions import NotRequired, Self, TypedDict
 
 from pydantic_ai import (
     Agent,
+    BinaryImage,
     MessageHistoryMutatedWarning,
     ModelMessage,
     ModelRequest,
     ModelResponse,
     TextPart,
     ToolCallPart,
+    ToolOutput,
     UserPromptPart,
 )
 from pydantic_ai._utils import get_traceparent
@@ -3894,3 +3897,103 @@ def test_output_function_call_deferred_recorded_as_error(
     # not the deferral-attribute path that `wrap_tool_execute` uses.
     assert span_attrs.get('logfire.level_num', 0) >= 17  # error level
     assert 'pydantic_ai.tool.deferral.name' not in span_attrs
+
+
+@pytest.mark.skipif(not logfire_installed, reason='logfire not installed')
+def test_instrumentation_omits_binary_output_content(
+    get_logfire_summary: Callable[[], LogfireSummary],
+) -> None:
+    """Output arguments, results, and the agent result omit binary data when configured."""
+    image = BinaryImage(data=b'\x89PNG\r\n\x1a\nsecret-image', media_type='image/png')
+
+    def echo_image(value: BinaryImage) -> BinaryImage:
+        return value
+
+    def call_output(_: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        assert info.output_tools is not None
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name,
+                    {
+                        'data': image.base64,
+                        'media_type': image.media_type,
+                        'kind': image.kind,
+                    },
+                )
+            ]
+        )
+
+    settings = InstrumentationSettings(include_binary_content=False)
+    agent = Agent(
+        FunctionModel(call_output),
+        output_type=ToolOutput(echo_image),
+        capabilities=[Instrumentation(settings=settings)],
+    )
+
+    result = agent.run_sync('Return the image.')
+    assert result.output.data == image.data
+
+    summary = get_logfire_summary()
+    [output_span] = [
+        attributes
+        for attributes in summary.attributes.values()
+        if attributes.get('logfire.msg') == 'running output function: final_result'
+    ]
+    [agent_span] = [
+        attributes for attributes in summary.attributes.values() if attributes.get('logfire.msg') == 'agent run'
+    ]
+
+    expected = {
+        'media_type': 'image/png',
+        'vendor_metadata': None,
+        'kind': 'binary',
+        'identifier': image.identifier,
+    }
+    assert json.loads(output_span['gen_ai.tool.call.arguments']) == expected
+    assert json.loads(output_span['gen_ai.tool.call.result']) == expected
+    assert json.loads(agent_span['final_result']) == expected
+    assert image.base64 not in str(summary.attributes)
+
+
+@pytest.mark.skipif(not logfire_installed, reason='logfire not installed')
+def test_instrumentation_omits_binary_tool_result(
+    get_logfire_summary: Callable[[], LogfireSummary],
+) -> None:
+    """Tool-result spans and subsequent model-message traces omit binary data."""
+    image = BinaryImage(data=b'\x89PNG\r\n\x1a\nsecret-image', media_type='image/png')
+    request_count = 0
+
+    def call_tool(_: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal request_count
+        request_count += 1
+        if request_count == 1:
+            assert info.function_tools
+            return ModelResponse(parts=[ToolCallPart(info.function_tools[0].name, {})])
+        return ModelResponse(parts=[TextPart('done')])
+
+    agent = Agent(
+        FunctionModel(call_tool),
+        capabilities=[Instrumentation(settings=InstrumentationSettings(include_binary_content=False))],
+    )
+
+    @agent.tool_plain
+    def render() -> BinaryImage:
+        return image
+
+    result = agent.run_sync('Render an image.')
+    assert result.output == 'done'
+
+    summary = get_logfire_summary()
+    [tool_span] = [
+        attributes
+        for attributes in summary.attributes.values()
+        if attributes.get('logfire.msg') == 'running tool: render'
+    ]
+    assert json.loads(tool_span['gen_ai.tool.call.result']) == {
+        'media_type': 'image/png',
+        'vendor_metadata': None,
+        'kind': 'binary',
+        'identifier': image.identifier,
+    }
+    assert image.base64 not in str(summary.attributes)

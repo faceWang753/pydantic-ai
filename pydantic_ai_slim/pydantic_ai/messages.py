@@ -24,7 +24,7 @@ from typing_extensions import TypeAliasType, TypeVar, assert_never
 from pydantic_ai._cost import calculate_price_for_usage
 
 from . import _otel_messages, _utils
-from ._instrumentation import serialize_any
+from ._instrumentation import serialize_any, serialize_mapping
 from ._utils import generate_tool_call_id as _generate_tool_call_id, now_utc as _now_utc
 from .exceptions import UnexpectedModelBehavior
 from .usage import RequestUsage
@@ -1503,7 +1503,7 @@ class BaseToolReturnPart:
         )
 
         if settings.include_content and self.content is not None:
-            part['result'] = serialize_any(self.content)
+            part['result'] = serialize_any(self.content, include_binary_content=settings.include_binary_content)
 
         return [part]
 
@@ -2503,7 +2503,9 @@ class ModelResponse:
                     if isinstance(part.args, str):
                         call_part['arguments'] = part.args
                     else:
-                        call_part['arguments'] = {k: serialize_any(v) for k, v in part.args.items()}
+                        call_part['arguments'] = serialize_mapping(
+                            part.args, include_binary_content=settings.include_binary_content
+                        )
 
                 parts.append(call_part)
             elif isinstance(part, NativeToolReturnPart):
@@ -2514,7 +2516,9 @@ class ModelResponse:
                     builtin=True,
                 )
                 if settings.include_content and part.content is not None:  # pragma: no branch
-                    return_part['result'] = serialize_any(part.content)
+                    return_part['result'] = serialize_any(
+                        part.content, include_binary_content=settings.include_binary_content
+                    )
 
                 parts.append(return_part)
             elif isinstance(part, CompactionPart):
