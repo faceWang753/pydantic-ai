@@ -133,8 +133,11 @@ class UIEventStream(ABC, Generic[RunInputT, EventT, AgentDepsT, OutputDataT]):
 
     async def encode_stream(self, stream: AsyncIterator[EventT]) -> AsyncIterator[str]:
         """Encode a stream of protocol-specific events as strings according to the `Accept` header value."""
-        async for event in stream:
-            yield self.encode_event(event)
+        try:
+            async for event in stream:
+                yield self.encode_event(event)
+        finally:
+            await _utils.aclose_if_supported(stream)
 
     def streaming_response(self, stream: AsyncIterator[EventT]) -> StreamingResponse:
         """Generate a streaming response from a stream of protocol-specific events."""

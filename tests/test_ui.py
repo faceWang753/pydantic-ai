@@ -326,6 +326,30 @@ async def test_event_stream_close_finalizes_native_stream_without_protocol_trail
         await finalized.wait()
 
 
+async def test_encode_stream_close_finalizes_native_stream():
+    """Closing the encoded stream must propagate through the transformed stream to its native source."""
+    finalized = anyio.Event()
+
+    async def event_generator() -> AsyncIterator[NativeEvent]:
+        try:
+            yield PartStartEvent(index=0, part=TextPart(content='Hello'))
+            await asyncio.sleep(30)  # pragma: no cover
+        finally:
+            finalized.set()
+
+    request = DummyUIRunInput(messages=[ModelRequest.user_text_prompt('Hello')])
+    event_stream = DummyUIEventStream(run_input=request)
+    transformed = event_stream.transform_stream(event_generator())
+    encoded = event_stream.encode_stream(transformed)
+
+    assert await anext(encoded) == '<stream>'
+    assert await anext(encoded) == '<response>'
+    assert await anext(encoded) == '<text follows_text=False>Hello'
+    await _utils.aclose_if_supported(encoded)
+
+    assert finalized.is_set()
+
+
 async def test_event_stream_error_closes_open_text():
     """A mid-stream error while a text part is open emits `text-end` before the error.
 
